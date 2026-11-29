@@ -1,5 +1,6 @@
 #:import tr carveracontroller.__main__.tr
 #:import _ carveracontroller.ui.common
+#:import _ carveracontroller.ui.code_editor
 #:import _ carveracontroller.ui.file_browser.MachineFileEditorPopup
 
 <MachineFileEditorPopup>:
@@ -46,42 +47,10 @@
                 multiline: False
                 padding: [dp(10), max(dp(4), (self.height - self.line_height) / 2)]
                 selection_color: app.theme.selection_fill(0.45, app.theme.revision)
-        BoxLayout:
+        GCodeCodeInput:
+            id: ti_content
             size_hint_y: 1
-            padding: dp(2)
-            canvas.before:
-                Color:
-                    rgba: app.theme.field_bg
-                RoundedRectangle:
-                    pos: self.pos
-                    size: self.size
-                    radius: [dp(app.theme.radius_m)]
-            canvas.after:
-                Color:
-                    rgba: app.theme.accent if root.content_focused else app.theme.border
-                Line:
-                    width: dp(1)
-                    rounded_rectangle: (self.x + dp(0.5), self.y + dp(0.5), max(0, self.width - dp(1)), max(0, self.height - dp(1)), max(0, dp(app.theme.radius_m) - dp(0.5)))
-            ScrollView:
-                id: content_scroll
-                size_hint_y: 1
-                do_scroll_x: False
-                scroll_type: ["bars", "content"]
-                scroll_wheel_distance: dp(60)
-                bar_width: dp(10)
-                bar_color: app.theme.scroll_bar
-                bar_inactive_color: app.theme.scroll_bar_inactive
-                TextInput:
-                    id: ti_content
-                    size_hint_y: None
-                    height: dp(200)
-                    multiline: True
-                    font_name: app.theme.font_code_list
-                    background_color: 0, 0, 0, 0
-                    show_field_edge: False
-                    selection_color: app.theme.selection_fill(0.45, app.theme.revision)
-                    padding: [dp(10), dp(8), dp(16), dp(8)]
-                    on_focus: root.content_focused = self.focus
+            write_tab: False
         BoxLayout:
             size_hint_y: None
             height: dp(40)

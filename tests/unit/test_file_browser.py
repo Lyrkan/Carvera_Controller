@@ -1569,6 +1569,7 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
         def build(self):
             return Widget()
 
+    created_app = App.get_running_app() is None
     app = App.get_running_app() or _EditorTestApp()
     for name, prop, val in (
         ("show_tooltips", BooleanProperty(False), False),
@@ -1581,35 +1582,51 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
     original_theme = app.theme
     theme = Theme()
     app.theme = theme
+    loaded_kvs: list[str] = []
+    loaded_theme_kv = False
     try:
         for rel_kv in (
             "ui/theme.kv",
             "addons/tooltips/Tooltips.kv",
             "ui/common/action_button.kv",
+            "ui/code_editor/GcodeCodeInput.kv",
             "ui/file_browser/MachineFileEditorPopup.kv",
         ):
             kv_path = str(pkg_root / rel_kv)
             if kv_path not in Builder.files:
                 Builder.load_file(kv_path)
+                loaded_kvs.append(kv_path)
+                if rel_kv == "ui/theme.kv":
+                    loaded_theme_kv = True
         EventLoop.ensure_window()
 
         popup = MachineFileEditorPopup()
+        ti = popup.ids.ti_content
         assert list(popup.background_color) == pytest.approx(list(theme.surface))
-        assert list(popup.ids.content_scroll.bar_color) == pytest.approx(list(theme.scroll_bar))
-        assert list(popup.ids.content_scroll.bar_inactive_color) == pytest.approx(list(theme.scroll_bar_inactive))
-        assert popup.ids.ti_content.font_name == theme.font_code_list
+        assert list(ti.background_color) == pytest.approx(list(theme.panel_inset))
+        assert list(ti.bar_color) == pytest.approx(list(theme.scroll_bar))
+        assert list(ti.bar_inactive_color) == pytest.approx(list(theme.scroll_bar_inactive))
+        assert list(ti.line_gutter_color) == pytest.approx(list(theme.panel_deep))
+        assert list(ti.line_number_color) == pytest.approx(list(theme.text_muted))
+        assert ti.font_name == theme.font_code_list
         assert popup.ids.btn_save.role == "primary"
         assert popup.ids.btn_cancel.role == "normal"
 
         theme.apply_palette("light")
         assert list(popup.background_color) == pytest.approx(list(theme.surface))
-        assert list(popup.ids.content_scroll.bar_inactive_color) == pytest.approx(list(theme.scroll_bar_inactive))
+        assert list(ti.background_color) == pytest.approx(list(theme.panel_inset))
+        assert list(ti.bar_inactive_color) == pytest.approx(list(theme.scroll_bar_inactive))
+        assert list(ti.line_gutter_color) == pytest.approx(list(theme.panel_deep))
+        assert list(ti.line_number_color) == pytest.approx(list(theme.text_muted))
 
-        popup.ids.content_scroll.scroll_y = 0.25
+        ti.scroll_y = 120
+        ti.scroll_x = 40
         popup.open_editor("part.nc", "G0 X0 Y0\nG1 X10 F500\n")
         assert popup.ids.ti_filename.text == "part.nc"
-        assert popup.ids.ti_content.text == "G0 X0 Y0\nG1 X10 F500\n"
-        assert popup.ids.content_scroll.scroll_y == 1
+        assert ti.text == "G0 X0 Y0\nG1 X10 F500\n"
+        assert ti.cursor == (0, 0)
+        assert ti.scroll_y == 0
+        assert ti.scroll_x == 0
 
         saved = []
         fake_root = SimpleNamespace(save_machine_file_editor=lambda name, text: saved.append((name, text)))
@@ -1617,7 +1634,7 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
         app.root = fake_root
         try:
             popup.ids.ti_filename.text = "renamed.nc"
-            popup.ids.ti_content.text = "G0 X5\n"
+            ti.text = "G0 X5\n"
             popup.save()
         finally:
             app.root = original_root
@@ -1626,4 +1643,33 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
         assert saved == [("renamed.nc", "G0 X5\n")]
     finally:
         app.theme = original_theme or Theme()
+        for kv_path in reversed(loaded_kvs):
+            Builder.unload_file(kv_path)
+        if loaded_theme_kv:
+            import kivy
 
+            style_text = (Path(kivy.__file__).resolve().parent / "data" / "style.kv").read_text()
+            blocks = []
+            for name in (
+                "SettingSpacer",
+                "SettingTitle",
+                "SettingsPanel",
+                "MenuSidebar",
+                "SettingSidebarLabel",
+                "SettingItem",
+            ):
+                marker = f"<{name}>:"
+                start = style_text.find(marker)
+                if start < 0:
+                    continue
+                lines = style_text[start:].splitlines(keepends=True)
+                body = [lines[0].replace(marker, f"<-{name}>:", 1)]
+                for line in lines[1:]:
+                    if line.startswith("<") or line.startswith("# ="):
+                        break
+                    body.append(line)
+                blocks.append("".join(body))
+            Builder.load_string("\n".join(blocks), filename="kivy-settings-restore-file-browser-test.kv")
+        if created_app:
+            app.dispatch("on_stop")
+            App._running_app = None

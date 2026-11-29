@@ -3288,6 +3288,9 @@ class Makera(RelativeLayout):
         manual = getattr(self, "manual_rv", None)
         if manual is not None and manual.data:
             manual.data = [self._format_mdi_entry(entry) for entry in manual.data]
+        editor_popup = getattr(self, "machine_file_editor_popup", None)
+        if editor_popup is not None:
+            editor_popup.refresh_highlighting()
 
     def on_request_close(self, *args):
         stop_syntax = getattr(self, "_stop_syntax_theme", None)
