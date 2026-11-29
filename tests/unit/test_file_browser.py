@@ -35,6 +35,7 @@ from carveracontroller.ui.file_browser.sources import (
     is_job_file,
     is_machine_root,
     is_machine_video_path,
+    is_plain_gcode_name,
     is_under_machine_root,
     is_videos_dir,
     list_device_directory,
@@ -86,6 +87,10 @@ def test_file_type_key_and_label():
 
 
 def test_editable_gcode_name_and_display():
+    assert is_plain_gcode_name("part.nc") is True
+    assert is_plain_gcode_name("part.GCODE") is True
+    assert is_plain_gcode_name("part.nc.lz") is False
+    assert is_plain_gcode_name("") is False
     assert is_editable_gcode_name("part.nc") is True
     assert is_editable_gcode_name("part.nc.lz") is True
     assert is_editable_gcode_name("fw.bin") is False
@@ -953,6 +958,142 @@ def test_local_mkdir_rename_and_remove(tmp_path):
     assert not os.path.exists(folder)
 
 
+def test_local_file_editor_saves_copy_and_reloads_preview(tmp_path, monkeypatch):
+    src = tmp_path / "part.nc"
+    src.write_text("G0 X0\n", encoding="utf-8")
+    events = []
+    confirm = SimpleNamespace(
+        lb_title=SimpleNamespace(text=""),
+        lb_content=SimpleNamespace(text=""),
+        cancel=None,
+        confirm=None,
+        open=lambda: events.append("confirm"),
+    )
+    popup = SimpleNamespace(
+        device_dir=str(tmp_path),
+        selected_device_file=str(src),
+        list_device_dir=lambda path: events.append(("list", path)),
+        dismiss=lambda: events.append("browser-dismiss"),
+    )
+    editor = SimpleNamespace(
+        dismiss=lambda: events.append("editor-dismiss"),
+        open_editor=lambda *args, **kwargs: events.append(("open", args, kwargs)),
+    )
+    progress = SimpleNamespace(
+        progress_value=1,
+        btn_cancel=SimpleNamespace(disabled=False),
+        progress_text="",
+        open=lambda: events.append("progress"),
+    )
+    root = SimpleNamespace(
+        _local_editor_original_path=str(src),
+        file_popup=popup,
+        file_browser_editor_popup=editor,
+        confirm_popup=confirm,
+        progress_popup=progress,
+        load_gcode_file=lambda path: events.append(("load", path)),
+        save_local_file_editor=lambda filename, content: Makera.save_local_file_editor(root, filename, content),
+        show_message_popup=lambda message, _disabled, *_args: events.append(("message", message)),
+    )
+    root._perform_local_file_editor_save = lambda dest, content: Makera._perform_local_file_editor_save(
+        root, dest, content
+    )
+    root._reload_edited_local_preview = lambda path: Makera._reload_edited_local_preview(root, path)
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: None)
+    monkeypatch.setattr(
+        "carveracontroller.main.Clock.schedule_once",
+        lambda callback, *_args: callback(0),
+    )
+
+    class _ImmediateThread:
+        def __init__(self, target=None, args=(), daemon=None):
+            self._target = target
+            self._args = args
+
+        def start(self):
+            self._target(*self._args)
+
+    monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
+
+    Makera.open_local_file_editor(root)
+    opened = events[-1]
+    assert opened[0] == "open"
+    assert opened[1][0] == "part.nc"
+    assert opened[1][1] == "G0 X0\n"
+    assert opened[2]["title"] == "Edit file on this device"
+    assert opened[2]["on_save"] == root.save_local_file_editor
+
+    events.clear()
+    Makera.save_local_file_editor(root, "part.nc", "G1 X1\n")
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+    assert events == ["editor-dismiss", ("list", str(tmp_path))]
+
+    events.clear()
+    Makera.save_local_file_editor(root, "copy.nc", "G1 X2\n")
+    assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X2\n"
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+    assert events == ["editor-dismiss", ("list", str(tmp_path))]
+
+    events.clear()
+    Makera.save_local_file_editor(root, "copy.nc", "G1 X3\n")
+    assert events == ["confirm"]
+    assert confirm.lb_title.text == "File Already Exists"
+    assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X2\n"
+    confirm.confirm()
+    assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X3\n"
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+
+    events.clear()
+    Makera.save_local_file_editor(root, "../escape.nc", "NOPE\n")
+    Makera.save_local_file_editor(root, "notes.txt", "NOPE\n")
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+    assert [item[0] for item in events] == ["message", "message"]
+
+    popup.selected_device_file = str(tmp_path / "part.nc.lz")
+    (tmp_path / "part.nc.lz").write_bytes(b"\x00\x00compressed")
+    events.clear()
+    Makera.open_local_file_editor(root)
+    assert events == []
+
+    app = SimpleNamespace(selected_local_filename=str(src), selected_remote_filename="")
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: app)
+    events.clear()
+    Makera.save_local_file_editor(root, "part.nc", "G1 X9\n")
+    assert src.read_text(encoding="utf-8") == "G1 X9\n"
+    assert app.selected_local_filename == str(src)
+    assert app.selected_remote_filename == ""
+    assert events == ["editor-dismiss", "browser-dismiss", "progress", ("load", str(src))]
+
+
+def test_action_state_device_edit_ignores_compressed_gcode():
+    plain = compute_action_state(
+        location=LOCATION_DEVICE,
+        firmware_mode=False,
+        ios=False,
+        machine_connected=False,
+        machine_idle=False,
+        selected_is_file=True,
+        selected_count=1,
+        multi_select_mode=False,
+        selected_name="part.nc",
+    )
+    assert plain.show_edit is True
+    compressed = compute_action_state(
+        location=LOCATION_DEVICE,
+        firmware_mode=False,
+        ios=False,
+        machine_connected=True,
+        machine_idle=True,
+        selected_is_file=True,
+        selected_is_editable_gcode=True,
+        selected_count=1,
+        multi_select_mode=False,
+        selected_name="part.nc.lz",
+    )
+    assert compressed.show_preview is True
+    assert compressed.show_edit is False
+
+
 def test_compact_width_helper():
     assert is_compact_width(400, threshold=720) is True
     assert is_compact_width(800, threshold=720) is False
@@ -974,6 +1115,7 @@ def test_action_state_device_file_selected():
     assert state.show_upload is True
     assert state.show_upload_and_use is True
     assert state.show_download is False
+    assert state.show_edit is True
     assert state.show_rename is True
     assert state.show_delete is True
     assert state.show_new_folder is True
@@ -996,6 +1138,7 @@ def test_action_state_device_requires_idle_for_upload():
     assert state.show_preview is True
     assert state.show_upload is False
     assert state.show_upload_and_use is False
+    assert state.show_edit is True
     assert state.show_rename is True
     assert state.show_delete is True
     assert state.show_new_folder is True
@@ -1015,6 +1158,7 @@ def test_action_state_device_folder_and_multi():
     )
     assert folder.show_preview is False
     assert folder.show_upload is False
+    assert folder.show_edit is False
     assert folder.show_rename is True
     assert folder.show_delete is True
     assert folder.show_new_folder is True
@@ -1033,6 +1177,7 @@ def test_action_state_device_folder_and_multi():
     assert multi.show_cancel_multi is True
     assert multi.show_preview is False
     assert multi.show_upload is False
+    assert multi.show_edit is False
     assert multi.show_rename is False
     assert multi.show_new_folder is False
     assert multi.primary == "delete"
@@ -1414,6 +1559,7 @@ def test_video_files_are_not_jobs():
     )
     assert local_video.show_preview is False
     assert local_video.show_upload_and_use is False
+    assert local_video.show_edit is False
     assert local_video.primary == ""
 
 
@@ -1543,7 +1689,7 @@ def test_cache_size_apply_shows_clamped_value(monkeypatch):
     cache.set_max_images.assert_called_once_with(10000)
 
 
-def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
+def test_file_browser_editor_popup_follows_theme_and_unbinds_on_dismiss():
     from pathlib import Path
 
     import pytest
@@ -1553,7 +1699,7 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
     from kivy.properties import BooleanProperty, NumericProperty, ObjectProperty
     from kivy.uix.widget import Widget
 
-    from carveracontroller.ui.file_browser.MachineFileEditorPopup import MachineFileEditorPopup
+    from carveracontroller.ui.file_browser.FileBrowserEditorPopup import FileBrowserEditorPopup
     from carveracontroller.ui.theme import Theme
 
     pkg_root = Path(__file__).resolve().parents[2] / "carveracontroller"
@@ -1590,7 +1736,7 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
             "addons/tooltips/Tooltips.kv",
             "ui/common/action_button.kv",
             "ui/code_editor/GcodeCodeInput.kv",
-            "ui/file_browser/MachineFileEditorPopup.kv",
+            "ui/file_browser/FileBrowserEditorPopup.kv",
         ):
             kv_path = str(pkg_root / rel_kv)
             if kv_path not in Builder.files:
@@ -1600,7 +1746,7 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
                     loaded_theme_kv = True
         EventLoop.ensure_window()
 
-        popup = MachineFileEditorPopup()
+        popup = FileBrowserEditorPopup()
         ti = popup.ids.ti_content
         assert list(popup.background_color) == pytest.approx(list(theme.surface))
         assert list(ti.background_color) == pytest.approx(list(theme.panel_inset))
@@ -1622,6 +1768,7 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
         ti.scroll_y = 120
         ti.scroll_x = 40
         popup.open_editor("part.nc", "G0 X0 Y0\nG1 X10 F500\n")
+        assert popup.ids.lb_title.text == "Edit file on machine"
         assert popup.ids.ti_filename.text == "part.nc"
         assert ti.text == "G0 X0 Y0\nG1 X10 F500\n"
         assert ti.cursor == (0, 0)
@@ -1636,6 +1783,18 @@ def test_machine_file_editor_popup_follows_theme_and_unbinds_on_dismiss():
             popup.ids.ti_filename.text = "renamed.nc"
             ti.text = "G0 X5\n"
             popup.save()
+            routed = []
+            popup.open_editor(
+                "local.nc",
+                "G0\n",
+                title="Edit file on this device",
+                on_save=lambda name, text: routed.append((name, text)),
+            )
+            assert popup.ids.lb_title.text == "Edit file on this device"
+            popup.ids.ti_filename.text = "renamed-local.nc"
+            ti.text = "G1 X1\n"
+            popup.save()
+            assert routed == [("renamed-local.nc", "G1 X1\n")]
         finally:
             app.root = original_root
             popup.dismiss()

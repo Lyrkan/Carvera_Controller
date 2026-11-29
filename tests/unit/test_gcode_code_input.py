@@ -18,7 +18,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.widget import Widget
 
 from carveracontroller.ui.code_editor.GcodeCodeInput import _MAX_LINE_TEXTURE_WIDTH, GCodeCodeInput
-from carveracontroller.ui.file_browser.MachineFileEditorPopup import MachineFileEditorPopup
+from carveracontroller.ui.file_browser.FileBrowserEditorPopup import FileBrowserEditorPopup
 from carveracontroller.ui.theme import Theme, rgba_to_hex
 from carveracontroller.ui.themes import gcode_syntax_colors
 
@@ -106,7 +106,7 @@ def editor_env():
         "addons/tooltips/Tooltips.kv",
         "ui/common/action_button.kv",
         "ui/code_editor/GcodeCodeInput.kv",
-        "ui/file_browser/MachineFileEditorPopup.kv",
+        "ui/file_browser/FileBrowserEditorPopup.kv",
     ):
         kv_path = str(PKG_ROOT / rel_kv)
         if kv_path not in Builder.files:
@@ -311,7 +311,7 @@ def test_scroll_to_top_survives_deferred_line_options_and_backspace_keeps_scroll
 
 def test_open_editor_resets_undo_history_and_detached_widget_stops_watching_theme(editor_env):
     _app, theme = editor_env
-    popup = MachineFileEditorPopup()
+    popup = FileBrowserEditorPopup()
     popup.open_editor("first.nc", "G0 X0\n")
     ti = popup.ids.ti_content
     ti.insert_text("G1 X99\n")

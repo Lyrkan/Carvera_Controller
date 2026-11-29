@@ -1,9 +1,9 @@
 #:import tr carveracontroller.__main__.tr
 #:import _ carveracontroller.ui.common
 #:import _ carveracontroller.ui.code_editor
-#:import _ carveracontroller.ui.file_browser.MachineFileEditorPopup
+#:import _ carveracontroller.ui.file_browser.FileBrowserEditorPopup
 
-<MachineFileEditorPopup>:
+<FileBrowserEditorPopup>:
     size_hint: 0.82, 0.85
     pos_hint: {"center_x": 0.5, "center_y": 0.5}
     auto_dismiss: False
@@ -23,7 +23,8 @@
                 pos_hint: {"center_y": 0.5}
                 fit_mode: "contain"
             Label:
-                text: tr._("Edit file on machine")
+                id: lb_title
+                text: root.title or tr._("Edit file on machine")
                 bold: True
                 font_size: dp(18)
                 halign: "left"

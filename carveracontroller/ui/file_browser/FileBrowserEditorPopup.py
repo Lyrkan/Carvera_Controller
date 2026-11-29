@@ -1,4 +1,4 @@
-"""Editor popup for G-code files stored on the machine."""
+"""Editor popup for a G-code file on the machine or on this device."""
 
 from __future__ import annotations
 
@@ -10,13 +10,20 @@ from kivy.uix.modalview import ModalView
 import carveracontroller.ui.code_editor  # noqa: F401  # registers GCodeCodeInput for the kv rule
 
 
-class MachineFileEditorPopup(ModalView):
+class FileBrowserEditorPopup(ModalView):
     filename = StringProperty("")
     content_text = StringProperty("")
+    title = StringProperty("")
 
-    def open_editor(self, filename: str, content: str) -> None:
+    def __init__(self, **kwargs):
+        self._on_save = None
+        super().__init__(**kwargs)
+
+    def open_editor(self, filename: str, content: str, title: str = "", on_save=None) -> None:
         self.filename = filename
         self.content_text = content
+        self.title = title
+        self._on_save = on_save
         self._apply_editor_content()
         self.open()
 
@@ -56,14 +63,17 @@ class MachineFileEditorPopup(ModalView):
         self.dismiss()
 
     def save(self) -> None:
+        filename = self.ids.ti_filename.text if "ti_filename" in self.ids else self.filename
+        content = self._current_content()
+        if self._on_save is not None:
+            self._on_save(filename, content)
+            return
         app = App.get_running_app()
         root = getattr(app, "root", None)
         if root is None:
             return
-        filename = self.ids.ti_filename.text if "ti_filename" in self.ids else self.filename
-        content = self._current_content()
         root.save_machine_file_editor(filename, content)
 
 
-if "MachineFileEditorPopup" not in Factory.classes:
-    Factory.register("MachineFileEditorPopup", cls=MachineFileEditorPopup)
+if "FileBrowserEditorPopup" not in Factory.classes:
+    Factory.register("FileBrowserEditorPopup", cls=FileBrowserEditorPopup)
